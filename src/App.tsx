@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ConnectionStatus, ThemeColor, ToolExecutionEvent, VisualReactionMood } from './types';
 import { LiveSessionManager } from './utils/liveSession';
 import { Header } from './components/Header';
+import { BackgroundCosmos } from './components/BackgroundCosmos';
 import { AuraVisualizer } from './components/AuraVisualizer';
 import { Controls } from './components/Controls';
 import { ActionDeck } from './components/ActionDeck';
@@ -22,11 +23,32 @@ export default function App() {
   const [isPythonModalOpen, setIsPythonModalOpen] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastTranscription, setLastTranscription] = useState<string>('');
+  const [sessionDuration, setSessionDuration] = useState<number>(0);
 
   const sessionRef = useRef<LiveSessionManager | null>(null);
   const reactionTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const durationIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Auto-clear visual reaction badge after 4 seconds
+  // Track session duration in seconds when active
+  useEffect(() => {
+    const isActive =
+      status === 'connected' || status === 'listening' || status === 'speaking' || status === 'thinking';
+
+    if (isActive) {
+      durationIntervalRef.current = setInterval(() => {
+        setSessionDuration((prev) => prev + 1);
+      }, 1000);
+    } else {
+      if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
+      setSessionDuration(0);
+    }
+
+    return () => {
+      if (durationIntervalRef.current) clearInterval(durationIntervalRef.current);
+    };
+  }, [status]);
+
+  // Auto-clear visual reaction badge after 4.5 seconds
   const triggerReaction = useCallback((mood: VisualReactionMood) => {
     setReaction(mood);
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
@@ -117,12 +139,19 @@ export default function App() {
     setToolEvents((prev) => prev.filter((e) => e.id !== id));
   };
 
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between select-none relative overflow-x-hidden font-sans">
-      {/* Background Ambient Glow Grid */}
-      <div className="fixed inset-0 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:24px_24px] opacity-25 pointer-events-none" />
+  // Active audio intensity for background cosmos reactivity
+  const activeIntensity = Math.max(inputVolume, outputVolume);
 
-      {/* Header Bar */}
+  return (
+    <div className="min-h-screen bg-[#050816] text-slate-100 flex flex-col justify-between select-none relative overflow-x-hidden font-sans">
+      {/* Interactive Cosmos Background with Constellations & Ambient Auroras */}
+      <BackgroundCosmos
+        status={status}
+        themeColor={themeColor}
+        activeIntensity={activeIntensity}
+      />
+
+      {/* Futuristic Glass Header Bar */}
       <Header
         status={status}
         themeColor={themeColor}
@@ -134,17 +163,17 @@ export default function App() {
       {/* Tool Notifications Overlay */}
       <ToolNotificationToast events={toolEvents} onDismiss={handleDismissToolEvent} />
 
-      {/* Main Voice Assistant Core Stage */}
-      <main className="flex-1 flex flex-col items-center justify-center p-4 relative z-10 my-2">
+      {/* Main Voice Assistant Hero Stage */}
+      <main className="flex-1 flex flex-col items-center justify-center p-2 sm:p-4 relative z-10 my-1 sm:my-3">
         {/* Error Banner */}
         {errorMessage && (
-          <div className="w-full max-w-sm mb-4 px-4 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center space-x-2 shadow-lg backdrop-blur-md">
+          <div className="w-full max-w-sm mb-3 px-4 py-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center space-x-2 shadow-xl backdrop-blur-md">
             <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span className="flex-1">{errorMessage}</span>
+            <span className="flex-1 font-medium">{errorMessage}</span>
           </div>
         )}
 
-        {/* Dynamic Holographic Audio Orb */}
+        {/* Central Glowing Orb & Liquid Wave Simulation Hero */}
         <AuraVisualizer
           status={status}
           inputVolume={inputVolume}
@@ -152,26 +181,27 @@ export default function App() {
           themeColor={themeColor}
           reaction={reaction}
           onMicClick={handleToggleConnect}
+          sessionDuration={sessionDuration}
         />
 
-        {/* Subtitle / Dynamic Tagline */}
-        <div className="mt-4 text-center max-w-sm px-4">
-          <p className="text-xs sm:text-sm font-medium text-slate-400 flex items-center justify-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-pink-400" />
+        {/* Subtitle / Dynamic Futuristic Tagline */}
+        <div className="mt-2 text-center max-w-md px-4">
+          <p className="text-xs sm:text-sm font-medium text-slate-300 flex items-center justify-center gap-1.5 tracking-wide">
+            <Sparkles className="w-3.5 h-3.5 text-[#FF4FD8]" />
             {status === 'disconnected' && 'Tap the orb or Start Voice Chat to speak with Megha'}
-            {status === 'connecting' && 'Establishing real-time audio socket stream...'}
-            {status === 'connected' && 'Megha is listening. Go ahead and say hi!'}
-            {status === 'listening' && 'Listening to your voice...'}
-            {status === 'speaking' && 'Megha is replying with voice audio...'}
-            {status === 'thinking' && 'Processing your request...'}
+            {status === 'connecting' && 'Opening real-time full-duplex WebSocket stream...'}
+            {status === 'connected' && 'Megha is listening. Go ahead and say hi babe!'}
+            {status === 'listening' && 'Listening to your voice in real time...'}
+            {status === 'speaking' && 'Megha is responding with voice audio...'}
+            {status === 'thinking' && 'Synthesizing response and executing tools...'}
           </p>
         </div>
       </main>
 
-      {/* Website Action Deck Shortcuts */}
+      {/* Website Action Deck Shortcuts (Glowing Glass Icons) */}
       <ActionDeck onOpenSite={handleOpenSite} />
 
-      {/* Bottom Controls Bar */}
+      {/* Bottom Floating Controls Bar */}
       <Controls
         status={status}
         isMuted={isMuted}
@@ -179,6 +209,7 @@ export default function App() {
         onToggleMute={handleToggleMute}
         onSendQuickPrompt={handleSendQuickPrompt}
         lastTranscription={lastTranscription}
+        inputVolume={inputVolume}
       />
 
       {/* Information Modal */}

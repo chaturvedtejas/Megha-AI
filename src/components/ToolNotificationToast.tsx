@@ -22,9 +22,9 @@ export const ToolNotificationToast: React.FC<ToolNotificationToastProps> = ({
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: -20, opacity: 0, scale: 0.9 }}
             transition={{ type: 'spring', stiffness: 400, damping: 25 }}
-            className="pointer-events-auto w-full p-3.5 rounded-2xl bg-slate-900/95 border border-pink-500/40 text-slate-100 shadow-2xl backdrop-blur-xl flex items-start space-x-3"
+            className="pointer-events-auto w-full p-3.5 rounded-2xl bg-[#050816]/95 border border-[#FF4FD8]/40 text-slate-100 shadow-[0_15px_40px_rgba(0,0,0,0.8),0_0_20px_rgba(255,79,216,0.3)] backdrop-blur-2xl flex items-start space-x-3"
           >
-            <div className="p-2 rounded-xl bg-pink-500/10 border border-pink-500/30 text-pink-400 shrink-0 mt-0.5">
+            <div className="p-2 rounded-xl bg-[#FF4FD8]/15 border border-[#FF4FD8]/30 text-[#FF4FD8] shrink-0 mt-0.5">
               {evt.toolName === 'openWebsite' ? (
                 <ExternalLink className="w-4 h-4" />
               ) : (
@@ -34,8 +34,8 @@ export const ToolNotificationToast: React.FC<ToolNotificationToastProps> = ({
 
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-mono uppercase tracking-wider text-pink-400 font-bold">
-                  Megha Action
+                <span className="text-[10px] font-mono uppercase tracking-widest text-[#FF4FD8] font-bold">
+                  Voice HUD Action
                 </span>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
               </div>
@@ -46,7 +46,7 @@ export const ToolNotificationToast: React.FC<ToolNotificationToastProps> = ({
                   href={evt.args.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[11px] text-cyan-400 hover:underline flex items-center space-x-1 mt-1 truncate"
+                  className="text-[11px] text-[#3DA9FC] hover:underline flex items-center space-x-1 mt-1 truncate font-mono"
                 >
                   <span>{evt.args.url}</span>
                   <ExternalLink className="w-3 h-3 inline" />
@@ -56,7 +56,7 @@ export const ToolNotificationToast: React.FC<ToolNotificationToastProps> = ({
 
             <button
               onClick={() => onDismiss(evt.id)}
-              className="text-slate-500 hover:text-slate-300 text-xs p-1 cursor-pointer"
+              className="text-slate-500 hover:text-white text-xs p-1 cursor-pointer transition"
             >
               ✕
             </button>

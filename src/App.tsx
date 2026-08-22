@@ -7,6 +7,7 @@ import { Controls } from './components/Controls';
 import { ActionDeck } from './components/ActionDeck';
 import { ToolNotificationToast } from './components/ToolNotificationToast';
 import { InfoModal } from './components/InfoModal';
+import { PythonCodeModal } from './components/PythonCodeModal';
 import { Sparkles, AlertCircle } from 'lucide-react';
 
 export default function App() {
@@ -18,6 +19,7 @@ export default function App() {
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [toolEvents, setToolEvents] = useState<ToolExecutionEvent[]>([]);
   const [isInfoOpen, setIsInfoOpen] = useState<boolean>(false);
+  const [isPythonModalOpen, setIsPythonModalOpen] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastTranscription, setLastTranscription] = useState<string>('');
 
@@ -126,6 +128,7 @@ export default function App() {
         themeColor={themeColor}
         onThemeChange={(col) => setThemeColor(col)}
         onOpenInfoModal={() => setIsInfoOpen(true)}
+        onOpenPythonModal={() => setIsPythonModalOpen(true)}
       />
 
       {/* Tool Notifications Overlay */}
@@ -180,6 +183,9 @@ export default function App() {
 
       {/* Information Modal */}
       <InfoModal isOpen={isInfoOpen} onClose={() => setIsInfoOpen(false)} />
+
+      {/* Python Code & Architecture Modal */}
+      <PythonCodeModal isOpen={isPythonModalOpen} onClose={() => setIsPythonModalOpen(false)} />
     </div>
   );
 }

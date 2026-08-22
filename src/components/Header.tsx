@@ -1,12 +1,13 @@
 import React from 'react';
 import { ConnectionStatus, ThemeColor } from '../types';
-import { Sparkles, Palette, HelpCircle, Radio } from 'lucide-react';
+import { Sparkles, Palette, HelpCircle, Radio, Terminal } from 'lucide-react';
 
 interface HeaderProps {
   status: ConnectionStatus;
   themeColor: ThemeColor;
   onThemeChange: (color: ThemeColor) => void;
   onOpenInfoModal: () => void;
+  onOpenPythonModal: () => void;
 }
 
 const themeColors: { id: ThemeColor; name: string; bgClass: string }[] = [
@@ -23,6 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
   themeColor,
   onThemeChange,
   onOpenInfoModal,
+  onOpenPythonModal,
 }) => {
   return (
     <header className="w-full px-4 sm:px-6 py-3.5 flex items-center justify-between border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-lg sticky top-0 z-30">
@@ -91,6 +93,17 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right Controls */}
       <div className="flex items-center space-x-2">
+        {/* Python Code Inspector Button */}
+        <button
+          id="python-code-btn"
+          onClick={onOpenPythonModal}
+          className="px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 transition flex items-center space-x-1.5 cursor-pointer text-xs font-semibold"
+          title="View Python Implementation (FastAPI & Standalone Client)"
+        >
+          <Terminal className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden sm:inline">Python Code</span>
+        </button>
+
         {/* Theme Color Picker Dropdown */}
         <div className="relative group">
           <button

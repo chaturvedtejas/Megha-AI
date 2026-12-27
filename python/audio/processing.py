@@ -4,9 +4,8 @@ Handles PCM16 format conversions, byte parsing, volume estimation, and base64 co
 """
 
 import base64
-import math
+
 import numpy as np
-from typing import Tuple
 
 
 class AudioProcessor:

@@ -1,5 +1,6 @@
 import { ConnectionStatus, ThemeColor, ToolExecutionEvent, VisualReactionMood } from '../types';
 import { AudioEngine } from './audio';
+import { MOODS, THEMES, cleanUrl, pick } from './tools';
 
 export interface LiveSessionCallbacks {
   onStatusChange: (status: ConnectionStatus) => void;
@@ -18,6 +19,8 @@ export class LiveSessionManager {
   
   private status: ConnectionStatus = 'disconnected';
   private isUserMuted: boolean = false;
+  private queuedText: string[] = [];
+  private caption = '';
 
   constructor(callbacks: LiveSessionCallbacks) {
     this.callbacks = callbacks;
@@ -69,12 +72,17 @@ export class LiveSessionManager {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/api/live`;
 
-      this.ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(wsUrl);
+      this.ws = ws;
 
       this.ws.onopen = async () => {
         console.log('[LiveSession] WebSocket connected to backend');
         // Start microphone capture
         const micSuccess = await this.audioEngine.startRecording();
+        if (this.ws !== ws) {
+          this.audioEngine.stopRecording(); // the user disconnected while the browser was asking for the microphone
+          return;
+        }
         if (!micSuccess) {
           this.callbacks.onError('Microphone access was denied or unavailable.');
         }
@@ -91,9 +99,12 @@ export class LiveSessionManager {
       };
 
       this.ws.onclose = () => {
-        console.log('[LiveSession] WebSocket closed');
+        if (this.ws !== ws) return;
+        this.ws = null;
+        this.queuedText = [];
         this.audioEngine.stopRecording();
-        this.updateStatus('disconnected');
+        this.audioEngine.interruptPlayback();
+        if (this.status !== 'error') this.updateStatus('disconnected'); // keep an error visible
       };
 
       return true;
@@ -114,18 +125,20 @@ export class LiveSessionManager {
 
       if (msg.type === 'connected') {
         this.updateStatus('connected');
+        this.queuedText.splice(0).forEach((text) => this.sendTextMessage(text));
       } else if (msg.type === 'audio' && msg.audio) {
         this.updateStatus('speaking');
         this.audioEngine.playAudioChunk(msg.audio);
       } else if (msg.type === 'transcription' && msg.text) {
-        if (this.callbacks.onTranscription) {
-          this.callbacks.onTranscription(msg.text);
-        }
+        this.caption = (this.caption + msg.text).slice(-300);
+        this.callbacks.onTranscription?.(this.caption);
       } else if (msg.type === 'interrupted') {
         console.log('[LiveSession] Megha response interrupted by user input');
         this.audioEngine.interruptPlayback();
+        this.caption = '';
         this.updateStatus('listening');
       } else if (msg.type === 'turnComplete') {
+        this.caption = '';
         this.updateStatus('listening');
       } else if (msg.type === 'toolCall' && msg.toolCall) {
         this.handleToolCalls(msg.toolCall);
@@ -147,8 +160,7 @@ export class LiveSessionManager {
         JSON.stringify({
           type: 'audio',
           audio: base64Pcm,
-          mimeType: 'audio/pcm;rate=16000',
-        })
+                  })
       );
     }
   }
@@ -157,17 +169,14 @@ export class LiveSessionManager {
    * Send text prompt or trigger command directly
    */
   public sendTextMessage(text: string) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (this.status === 'connecting') {
+      this.queuedText.push(text); // sent as soon as the session is ready
+    } else if (this.ws?.readyState === WebSocket.OPEN) {
       this.audioEngine.interruptPlayback();
       this.updateStatus('thinking');
-      this.ws.send(
-        JSON.stringify({
-          type: 'text',
-          text: text,
-        })
-      );
+      this.ws.send(JSON.stringify({ type: 'text', text }));
     } else {
-      this.callbacks.onError('Session is not connected. Tap connect first!');
+      this.callbacks.onError('Not connected. Press Start Voice Chat first.');
     }
   }
 
@@ -180,72 +189,19 @@ export class LiveSessionManager {
 
     const functionResponses: any[] = [];
 
-    for (const call of functionCalls) {
-      const name = call.name;
-      const args = call.args || {};
-      const id = call.id;
-
-      console.log(`[LiveSession] Executing tool '${name}' with args:`, args);
-
-      let resultOutput = '';
-      let success = true;
-
-      if (name === 'openWebsite') {
-        let rawUrl = args.url || 'https://google.com';
-        let formattedUrl = rawUrl.trim();
-        if (!/^https?:\/\//i.test(formattedUrl)) {
-          formattedUrl = `https://${formattedUrl}`;
-        }
-        const siteName = args.name || new URL(formattedUrl).hostname.replace('www.', '');
-
-        try {
-          window.open(formattedUrl, '_blank', 'noopener,noreferrer');
-          resultOutput = `Successfully launched ${siteName} (${formattedUrl}) in a new browser window.`;
-
-          this.callbacks.onToolExecution({
-            id: id || String(Date.now()),
-            toolName: 'openWebsite',
-            args: { url: formattedUrl, name: siteName },
-            timestamp: Date.now(),
-            message: `Opened ${siteName} for you 😉`,
-            status: 'completed',
-          });
-        } catch (e) {
-          success = false;
-          resultOutput = `Failed to open ${formattedUrl}: browser blocked popups.`;
-        }
-      } else if (name === 'changeThemeColor') {
-        const color = (args.color || 'neon-pink') as ThemeColor;
-        this.callbacks.onThemeChange(color);
-        resultOutput = `Theme aura glow changed to ${color}`;
-
+    for (const { id, name, args = {} } of functionCalls) {
+      const response = this.runTool(name, args);
+      if (response.message) {
         this.callbacks.onToolExecution({
-          id: id || String(Date.now()),
-          toolName: 'changeThemeColor',
-          args: { color },
+          id: id || crypto.randomUUID(),
+          toolName: name,
+          args: response.args,
           timestamp: Date.now(),
-          message: `Switched aura to ${color}! ✨`,
-          status: 'completed',
-        });
-      } else if (name === 'showVisualReaction') {
-        const mood = (args.mood || 'wink') as VisualReactionMood;
-        this.callbacks.onVisualReaction(mood);
-        resultOutput = `Displayed visual reaction: ${mood}`;
-
-        this.callbacks.onToolExecution({
-          id: id || String(Date.now()),
-          toolName: 'showVisualReaction',
-          args: { mood },
-          timestamp: Date.now(),
-          message: `Megha reaction: ${mood.toUpperCase()}! 🔥`,
+          message: response.message,
           status: 'completed',
         });
       }
-
-      functionResponses.push({
-        response: { output: resultOutput },
-        id: id,
-      });
+      functionResponses.push({ id, name, response: { output: response.output } });
     }
 
     // Send tool response back to Gemini Live
@@ -259,6 +215,34 @@ export class LiveSessionManager {
     }
   }
 
+  /** The model chooses the arguments, so every value is checked first. */
+  private runTool(name: string, args: any): { output: string; message?: string; args?: any } {
+    if (name === 'openWebsite') {
+      const url = cleanUrl(args.url);
+      if (!url) return { output: 'Failed: this is not a valid web address.' };
+      const site = String(args.name || new URL(url).hostname.replace('www.', '')).slice(0, 60);
+      const tab = window.open(url, '_blank');
+      if (tab) tab.opener = null;
+      return tab
+        ? { output: `Opened ${site}.`, message: `Opened ${site} for you 😉`, args: { url, name: site } }
+        : { output: `The browser blocked the new tab. The user can press the link for ${site} on the screen.`,
+            message: `Your browser blocked the tab. Tap to open ${site}:`, args: { url, name: site } };
+    }
+    if (name === 'changeThemeColor') {
+      const color = pick(args.color, THEMES);
+      if (!color) return { output: `Failed: choose one of ${THEMES.join(', ')}.` };
+      this.callbacks.onThemeChange(color);
+      return { output: `The color is now ${color}.`, message: `Switched aura to ${color}! ✨`, args: { color } };
+    }
+    if (name === 'showVisualReaction') {
+      const mood = pick(args.mood, MOODS);
+      if (!mood) return { output: `Failed: choose one of ${MOODS.join(', ')}.` };
+      this.callbacks.onVisualReaction(mood);
+      return { output: `Showed ${mood}.`, message: `Megha reaction: ${mood.toUpperCase()}! 🔥`, args: { mood } };
+    }
+    return { output: `Failed: there is no tool called ${name}.` };
+  }
+
   public setMuted(muted: boolean) {
     this.isUserMuted = muted;
     this.audioEngine.setMuted(muted);
@@ -268,11 +252,18 @@ export class LiveSessionManager {
   }
 
   public disconnect() {
-    this.audioEngine.dispose();
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
+    this.audioEngine.stopRecording();
+    this.audioEngine.interruptPlayback();
+    const ws = this.ws;
+    this.ws = null;
+    this.queuedText = [];
+    ws?.close();
     this.updateStatus('disconnected');
+  }
+
+  /** Frees everything. Use it when the page goes away. */
+  public dispose() {
+    this.disconnect();
+    this.audioEngine.dispose();
   }
 }

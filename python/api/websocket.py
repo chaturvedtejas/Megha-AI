@@ -1,197 +1,105 @@
-"""
-Real-time WebSocket Streaming Handler for Megha AI
-Bridges browser/client audio stream to Google Gemini Live API.
-"""
+"""Connects a browser WebSocket to a Gemini Live session."""
 
-import json
-import base64
 import asyncio
+import base64
+import json
 import logging
-from typing import Optional
+from urllib.parse import urlsplit
+
 from fastapi import WebSocket, WebSocketDisconnect
 from google.genai import types
 
 from python.config.settings import settings
-from python.gemini.live_client import GeminiLiveSessionManager
-from python.audio.processing import AudioProcessor
-from python.tools.executor import ToolExecutor
-from python.models.schemas import ConnectionStatus
+from python.gemini import live_client
 
-logger = logging.getLogger("MeghaWebSocket")
+logger = logging.getLogger("megha")
+open_sessions: set[WebSocket] = set()
 
 
-async def handle_live_websocket(websocket: WebSocket):
-    """
-    Handles a real-time full-duplex WebSocket session with the frontend client.
-    Streams 16kHz PCM16 audio input from user -> Gemini Live session -> Streams 24kHz PCM16 audio back to user.
-    """
+def same_origin(websocket: WebSocket) -> bool:
+    """Browsers always send the page address. Only our own page may use the API key."""
+    return urlsplit(websocket.headers.get("origin", "")).netloc == websocket.headers.get("host")
+
+
+async def browser_to_gemini(websocket: WebSocket, session) -> None:
+    while True:
+        text = await websocket.receive_text()
+        try:
+            data = json.loads(text)
+            kind = data.get("type")
+            if kind == "audio":
+                blob = types.Blob(data=base64.b64decode(data["audio"], validate=True), mime_type="audio/pcm;rate=16000")
+                await session.send_realtime_input(audio=blob)
+            elif kind == "text":
+                await session.send_realtime_input(text=str(data["text"])[:2000])
+            elif kind == "toolResponse":
+                responses = [
+                    types.FunctionResponse(id=r.get("id"), name=r.get("name"), response=r.get("response", {}))
+                    for r in data["functionResponses"]
+                ]
+                await session.send_tool_response(function_responses=responses)
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            logger.warning("Ignored a bad message: %s", error)
+
+
+async def gemini_to_browser(websocket: WebSocket, session) -> None:
+    async for message in live_client.all_messages(session):
+        content = message.server_content
+        if content:
+            for part in (content.model_turn.parts or []) if content.model_turn else []:
+                if part.inline_data and part.inline_data.data:
+                    audio = base64.b64encode(part.inline_data.data).decode()
+                    await websocket.send_json({"type": "audio", "audio": audio})
+            if content.output_transcription and content.output_transcription.text:
+                await websocket.send_json({"type": "transcription", "text": content.output_transcription.text})
+            if content.interrupted:
+                await websocket.send_json({"type": "interrupted"})
+            if content.turn_complete:
+                await websocket.send_json({"type": "turnComplete"})
+        if message.tool_call:
+            calls = [{"id": c.id, "name": c.name, "args": c.args or {}} for c in message.tool_call.function_calls or []]
+            await websocket.send_json({"type": "toolCall", "toolCall": {"functionCalls": calls}})
+
+
+async def handle_live_websocket(websocket: WebSocket) -> None:
+    if not same_origin(websocket):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
-    logger.info("Client WebSocket connected to /api/live")
 
-    api_key = settings.gemini_api_key
-    if not api_key:
-        logger.error("GEMINI_API_KEY is not configured in environment.")
-        await websocket.send_json(
-            {
-                "type": "error",
-                "message": "GEMINI_API_KEY is not configured. Please set GEMINI_API_KEY in .env.",
-            }
-        )
-        await websocket.close()
+    async def fail(message: str) -> None:
+        try:
+            await websocket.send_json({"type": "error", "message": message})
+            await websocket.close()
+        except (RuntimeError, WebSocketDisconnect):
+            pass  # the browser has already left
+
+    if not settings.gemini_api_key:
+        await fail("GEMINI_API_KEY is not set on the server. See the README.")
+        return
+    if len(open_sessions) >= settings.max_sessions:
+        await fail("Too many open sessions. Close another tab first.")
         return
 
+    open_sessions.add(websocket)
     try:
-        session_manager = GeminiLiveSessionManager(api_key=api_key)
-    except Exception as e:
-        logger.error(f"Failed to initialize Gemini session manager: {e}")
-        await websocket.send_json({"type": "error", "message": str(e)})
-        await websocket.close()
-        return
-
-    try:
-        async with session_manager.connect() as session:
-            logger.info("Successfully established connection with Gemini Live API")
+        async with live_client.open_session() as session:
             await websocket.send_json({"type": "connected"})
-
-            async def client_to_gemini_loop():
-                """Reads PCM audio / text messages from browser client and pipes to Gemini Live."""
-                try:
-                    while True:
-                        raw_data = await websocket.receive_text()
-                        data = json.loads(raw_data)
-                        msg_type = data.get("type")
-
-                        if msg_type == "audio" and "audio" in data:
-                            pcm_bytes = base64.b64decode(data["audio"])
-                            mime = data.get("mimeType", "audio/pcm;rate=16000")
-                            await session.send(
-                                input={"data": pcm_bytes, "mime_type": mime},
-                                end_of_turn=False,
-                            )
-
-                        elif msg_type == "text" and "text" in data:
-                            logger.info(f"User sent text: {data['text']}")
-                            await session.send(
-                                input=data["text"],
-                                end_of_turn=True,
-                            )
-
-                        elif msg_type == "toolResponse" and "functionResponses" in data:
-                            tool_responses = data["functionResponses"]
-                            logger.info(f"Received tool responses from client: {tool_responses}")
-
-                            formatted = []
-                            for resp in tool_responses:
-                                formatted.append(
-                                    types.LiveClientToolResponse(
-                                        function_responses=[
-                                            types.FunctionResponse(
-                                                name=resp.get("name", "tool"),
-                                                id=resp.get("id", ""),
-                                                response=resp.get("response", {}),
-                                            )
-                                        ]
-                                    )
-                                )
-                            for item in formatted:
-                                await session.send(input=item)
-
-                except WebSocketDisconnect:
-                    logger.info("Client WebSocket disconnected gracefully")
-                except asyncio.CancelledError:
-                    pass
-                except Exception as ex:
-                    logger.warning(f"Exception in client_to_gemini_loop: {ex}")
-
-            async def gemini_to_client_loop():
-                """Receives audio stream, transcriptions, and tool calls from Gemini and relays to client."""
-                try:
-                    async for response in session.receive():
-                        server_content = response.server_content
-
-                        if server_content:
-                            model_turn = server_content.model_turn
-                            if model_turn:
-                                for part in model_turn.parts:
-                                    # Audio packet from Megha
-                                    if part.inline_data and part.inline_data.data:
-                                        audio_b64 = base64.b64encode(part.inline_data.data).decode("utf-8")
-                                        mime = part.inline_data.mime_type or "audio/pcm;rate=24000"
-                                        await websocket.send_json(
-                                            {
-                                                "type": "audio",
-                                                "audio": audio_b64,
-                                                "mimeType": mime,
-                                            }
-                                        )
-
-                                    # Text transcription from Megha
-                                    if part.text:
-                                        await websocket.send_json(
-                                            {
-                                                "type": "transcription",
-                                                "text": part.text,
-                                            }
-                                        )
-
-                            # Interruption event
-                            if server_content.interrupted:
-                                logger.info("Gemini Live turn was interrupted by user voice")
-                                await websocket.send_json({"type": "interrupted"})
-
-                            # Turn completed event
-                            if server_content.turn_complete:
-                                await websocket.send_json({"type": "turnComplete"})
-
-                        # Tool Call Event
-                        if response.tool_call:
-                            function_calls = []
-                            for fc in response.tool_call.function_calls:
-                                function_calls.append(
-                                    {
-                                        "name": fc.name,
-                                        "args": fc.args,
-                                        "id": fc.id,
-                                    }
-                                )
-
-                            logger.info(f"Relaying tool call to client: {function_calls}")
-                            await websocket.send_json(
-                                {
-                                    "type": "toolCall",
-                                    "toolCall": {"functionCalls": function_calls},
-                                }
-                            )
-
-                except asyncio.CancelledError:
-                    pass
-                except Exception as ex:
-                    logger.error(f"Exception in gemini_to_client_loop: {ex}")
-                    try:
-                        await websocket.send_json({"type": "error", "message": str(ex)})
-                    except Exception:
-                        pass
-
-            # Run both streaming tasks concurrently
-            task_in = asyncio.create_task(client_to_gemini_loop())
-            task_out = asyncio.create_task(gemini_to_client_loop())
-
-            done, pending = await asyncio.wait(
-                [task_in, task_out],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-
+            tasks = [
+                asyncio.create_task(browser_to_gemini(websocket, session)),
+                asyncio.create_task(gemini_to_browser(websocket, session)),
+            ]
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
-
-    except Exception as exc:
-        logger.error(f"Gemini Live session error: {exc}")
-        try:
-            await websocket.send_json(
-                {
-                    "type": "error",
-                    "message": f"Gemini Live session error: {str(exc)}",
-                }
-            )
-        except Exception:
-            pass
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                task.result()
+        await websocket.close()
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("The Gemini session failed")
+        await fail("The connection to Gemini had a problem.")
+    finally:
+        open_sessions.discard(websocket)

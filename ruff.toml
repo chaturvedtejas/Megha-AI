@@ -1,0 +1,6 @@
+line-length = 120
+[lint]
+select = ["E", "F", "I"]
+[lint.per-file-ignores]
+"python/prompts/persona.py" = ["E501"]
+"python/tools/*.py" = ["E501"]

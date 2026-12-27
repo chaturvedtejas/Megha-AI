@@ -89,7 +89,7 @@ export default function App() {
 
     return () => {
       if (sessionRef.current) {
-        sessionRef.current.disconnect();
+        sessionRef.current.dispose();
       }
     };
   }, [triggerReaction]);
@@ -117,17 +117,8 @@ export default function App() {
 
   // Quick Voice Prompt trigger
   const handleSendQuickPrompt = (promptText: string) => {
-    if (status === 'disconnected' || status === 'error') {
-      handleToggleConnect().then(() => {
-        setTimeout(() => {
-          if (sessionRef.current) {
-            sessionRef.current.sendTextMessage(promptText);
-          }
-        }, 1200);
-      });
-    } else if (sessionRef.current) {
-      sessionRef.current.sendTextMessage(promptText);
-    }
+    if (status === 'disconnected' || status === 'error') handleToggleConnect();
+    sessionRef.current?.sendTextMessage(promptText);
   };
 
   // Direct Website Open action
@@ -189,11 +180,11 @@ export default function App() {
           <p className="text-xs sm:text-sm font-medium text-slate-300 flex items-center justify-center gap-1.5 tracking-wide">
             <Sparkles className="w-3.5 h-3.5 text-[#FF4FD8]" />
             {status === 'disconnected' && 'Tap the orb or Start Voice Chat to speak with Megha'}
-            {status === 'connecting' && 'Opening real-time full-duplex WebSocket stream...'}
+            {status === 'connecting' && 'Connecting...'}
             {status === 'connected' && 'Megha is listening. Go ahead and say hi babe!'}
             {status === 'listening' && 'Listening to your voice in real time...'}
             {status === 'speaking' && 'Megha is responding with voice audio...'}
-            {status === 'thinking' && 'Synthesizing response and executing tools...'}
+            {status === 'thinking' && 'Thinking...'}
           </p>
         </div>
       </main>

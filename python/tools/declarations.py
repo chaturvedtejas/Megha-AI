@@ -3,7 +3,7 @@ Tool Declarations for Gemini Live API Function Calling
 Configured for Google GenAI SDK formats.
 """
 
-from typing import List, Dict, Any
+from typing import Any, Dict, List
 
 MEGHA_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {

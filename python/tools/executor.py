@@ -3,10 +3,11 @@ Tool Execution Engine for Megha AI
 Handles local server actions (like desktop browser launches) and formats tool responses.
 """
 
+import logging
 import time
 import webbrowser
-import logging
-from typing import Dict, Any, Tuple
+from typing import Any, Dict, Tuple
+from urllib.parse import urlsplit
 
 logger = logging.getLogger("MeghaTools")
 
@@ -25,9 +26,12 @@ class ToolExecutor:
             url = args.get("url", "https://google.com").strip()
             site_name = args.get("name", "Website")
 
-            # Guarantee protocol
-            if not url.startswith(("http://", "https://")):
+            # The model chooses the address, so allow only web pages
+            if "://" not in url:
                 url = f"https://{url}"
+            parts = urlsplit(url)
+            if parts.scheme not in ("http", "https") or "." not in parts.netloc:
+                return {"status": "error", "message": "This is not a valid web address"}, f"Refused to open {url}"
 
             # If running in standalone desktop CLI mode, open OS default browser
             if is_desktop_mode:
@@ -69,7 +73,7 @@ class ToolExecutor:
                 {
                     "status": "online",
                     "persona": "Megha 22y/o",
-                    "runtime": "Python 3.10+ FastAPI / asyncio",
+                    "runtime": "Python",
                     "audioInput": "16kHz PCM16",
                     "audioOutput": "24kHz PCM16",
                     "timestamp": time.time(),
